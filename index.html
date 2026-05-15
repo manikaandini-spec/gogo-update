@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MCGG Round Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); min-height: 100vh; }
+        .gradient-text {
+            background: linear-gradient(90deg, #a855f7, #ec4899, #f59e0b);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+        }
+        /* Modal backdrop */
+        .modal-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center;
+            z-index: 1000;
+        }
+        .modal-content {
+            background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 24px;
+            max-width: 400px; width: 90%; text-align: center; color: #f1f5f9;
+        }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body class="text-white">
+    <div class="container mx-auto px-4 py-6 max-w-4xl">
+        <!-- Header -->
+        <div class="text-center mb-6">
+            <h1 class="text-3xl md:text-5xl font-bold mb-2 gradient-text">MCGG Round Tracker</h1>
+            <p class="text-gray-400 text-sm">Tracker otomatis – Prediksi Lawan Magic Chess: GoGo</p>
+            <div class="mt-4 grid grid-cols-2 md:grid-cols-4 gap-2">
+                <div class="bg-slate-800 rounded-lg p-3"><p class="text-xs text-gray-400">Ronde</p><p class="text-xl font-bold text-green-400" id="currentRound">10</p></div>
+                <div class="bg-slate-800 rounded-lg p-3"><p class="text-xs text-gray-400">Alive</p><p class="text-xl font-bold text-blue-400" id="aliveCount">7</p></div>
+                <div class="bg-slate-800 rounded-lg p-3"><p class="text-xs text-gray-400">Fate Box</p><p class="text-xl font-bold text-amber-400" id="fateStatus">ON</p></div>
+                <div class="bg-slate-800 rounded-lg p-3"><p class="text-xs text-gray-400">Akurasi</p><p class="text-xl font-bold text-purple-400" id="accuracyDisplay">--</p></div>
+            </div>
+        </div>
+
+        <!-- Setup -->
+        <div id="setupPhase" class="mb-6">
+            <div class="bg-slate-800 rounded-lg p-6 mb-4">
+                <h2 class="text-2xl font-bold mb-4 text-purple-400">Setup Awal</h2>
+                <div class="mb-4">
+                    <label class="block text-sm text-gray-400 mb-1">Ronde Saat Ini</label>
+                    <input type="number" id="startRound" value="10" min="1" class="bg-slate-700 text-white px-4 py-2 rounded-lg border border-slate-600 w-full md:w-32">
+                    <p class="text-xs text-gray-500 mt-1">Default 10 (setelah semua pemain muncul). Ubah jika sudah lebih jauh.</p>
+                </div>
+                <h3 class="text-lg font-bold mb-3 text-purple-300">Player Name</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4" id="nameInputs"></div>
+                <button onclick="startPrediction()" class="w-full mt-4 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-bold py-3 px-6 rounded-lg transition text-lg">
+                    Mulai Prediksi
+                </button>
+            </div>
+        </div>
+
+        <!-- Prediction Phase -->
+        <div id="predictionPhase" class="hidden">
+            <div class="flex flex-wrap gap-2 mb-4">
+                <button onclick="undoLastRound()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg transition text-sm">
+                    ↩️ Undo
+                </button>
+            </div>
+            <div class="bg-slate-800 rounded-lg p-4 mb-4">
+                <h3 class="text-lg font-bold mb-3" id="listTitle">Probabilitas Lawan Berikutnya</h3>
+                <div id="opponentsList" class="space-y-3"></div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="exportData()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-4 rounded-lg transition">Export</button>
+                <button onclick="resetAll()" class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-4 rounded-lg transition">Reset</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Eliminasi -->
+    <div id="eliminateModal" class="modal-overlay hidden">
+        <div class="modal-content">
+            <p class="text-xl font-bold mb-2">Konfirmasi Eliminasi</p>
+            <p class="mb-4 text-gray-300" id="eliminateTargetName">Nama pemain?</p>
+            <p class="text-sm text-gray-400 mb-6">Tindakan ini akan menandai pemain sebagai tereliminasi. Dapat di-undo.</p>
+            <div class="flex justify-center gap-3">
+                <button onclick="closeEliminateModal()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-5 rounded-lg">Batal</button>
+                <button id="confirmEliminateBtn" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-5 rounded-lg">Ya, Eliminasi</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==================== STATE ====================
+        let opponents = [];
+        let currentRound = 10;
+        let gameHistory = [];
+        let predictionCorrect = 0;
+        let predictionTotal = 0;
+        let pendingEliminateId = null;  // untuk modal
+
+        const FIRST_APPEARANCE = {
+            0: 2,
+            1: 3,
+            2: 4,
+            3: 5,
+            4: 6,
+            5: 8,
+            6: 9
+        };
+
+        function getRoundType(round) {
+            if (round <= 4) {
+                if (round === 1) return 'creep';
+                return 'pvp';
+            }
+            if (round <= 11) {
+                if (round === 7) return 'creep';
+                if (round === 11) return 'fatebox';
+                return 'pvp';
+            }
+            const offset = round - 12;
+            const roundInStage = (offset % 7) + 1;
+            if (roundInStage === 3) return 'creep';
+            if (roundInStage === 7) return 'fatebox';
+            return 'pvp';
+        }
+
+        function isFateBoxActive(round) {
+            return round > 4;
+        }
+
+        // ==================== INIT ====================
+        function init() {
+            const container = document.getElementById('nameInputs');
+            container.innerHTML = '';
+            for (let i = 0; i < 7; i++) {
+                container.innerHTML += `
+                    <input type="text" id="opponent${i}" placeholder="" 
+                           class="bg-slate-700 text-white px-4 py-2 rounded-lg border border-slate-600 focus:border-purple-500 focus:outline-none"
+                    >
+                `;
+            }
+            document.getElementById('startRound').value = 10;
+        }
+
+        function startPrediction() {
+            opponents = [];
+            for (let i = 0; i < 7; i++) {
+                let name = document.getElementById(`opponent${i}`).value.trim();
+                if (!name) name = `Player ${i+1}`;  // fallback jika kosong
+                opponents.push({
+                    id: i,
+                    name: name,
+                    isAlive: true,
+                    totalFaced: 0,
+                    lastFacedRound: 0
+                });
+            }
+            currentRound = parseInt(document.getElementById('startRound').value) || 10;
+            gameHistory = [];
+            predictionCorrect = 0;
+            predictionTotal = 0;
+            generateHistory();
+            document.getElementById('setupPhase').classList.add('hidden');
+            document.getElementById('predictionPhase').classList.remove('hidden');
+            updateUI();
+        }
+
+        function generateHistory() {
+            if (currentRound > 1) {
+                gameHistory.push({ round: 1, opponent: 'CREEP', opponentId: null, action: 'creep' });
+            }
+            for (let id = 0; id < 7; id++) {
+                const r = FIRST_APPEARANCE[id];
+                if (r < currentRound) {
+                    const opp = opponents[id];
+                    opp.totalFaced = 1;
+                    opp.lastFacedRound = r;
+                    gameHistory.push({ round: r, opponent: opp.name, opponentId: id, action: 'face' });
+                }
+            }
+            if (currentRound > 7 && !gameHistory.find(h => h.round === 7)) {
+                gameHistory.push({ round: 7, opponent: 'CREEP', opponentId: null, action: 'creep' });
+            }
+            if (currentRound > 11 && !gameHistory.find(h => h.round === 11)) {
+                gameHistory.push({ round: 11, opponent: 'FATE BOX', opponentId: null, action: 'fatebox' });
+            }
+            gameHistory.sort((a, b) => a.round - b.round);
+        }
+
+        // ==================== ALGORITMA ====================
+        function calculateProbabilities() {
+            const alive = opponents.filter(o => o.isAlive);
+            if (alive.length === 0) return [];
+            alive.forEach(opp => { opp.score = computeScore(opp, alive.length); });
+            const totalScore = alive.reduce((sum, o) => sum + Math.max(0, o.score), 0);
+            if (totalScore <= 0) {
+                const eq = 100 / alive.length;
+                alive.forEach(o => o.probability = eq);
+            } else {
+                alive.forEach(o => { o.probability = (Math.max(0, o.score) / totalScore) * 100; });
+            }
+            return [...alive].sort((a, b) => b.probability - a.probability);
+        }
+
+        function computeScore(opp, aliveCount) {
+            let score = 100;
+            const roundsSince = opp.lastFacedRound === 0 ? 999 : currentRound - opp.lastFacedRound;
+            score += Math.pow(Math.min(roundsSince, 10), 2) * 12;
+            if (roundsSince <= 3) {
+                const cd = { 1: 0.1, 2: 0.3, 3: 0.6 };
+                score *= cd[roundsSince] || 1.0;
+            }
+            const penalty = { 1: -80, 2: -40, 3: -20 };
+            if (roundsSince <= 3) score += penalty[roundsSince] || 0;
+            if (roundsSince === 1) {
+                const minProbTable = [0, 0, 100, 50, 32, 20, 14, 8, 5];
+                const minProb = minProbTable[aliveCount] || 5;
+                const minScore = (minProb / 100) * 1000;
+                score = Math.max(score * 0.1, minScore);
+            }
+            if (opp.totalFaced === 0) score *= 2.5;
+            if (isFateBoxActive(currentRound) && roundsSince >= 3 && roundsSince <= 5) {
+                score *= 1.3;
+                score += 15;
+            }
+            score *= (0.85 + Math.random() * 0.3);
+            return Math.max(0, score);
+        }
+
+        // ==================== AKSI ====================
+        function faceOpponent(opponentId) {
+            if (getRoundType(currentRound) !== 'pvp') {
+                alert("Sekarang bukan ronde PvP.");
+                return;
+            }
+            const opp = opponents.find(o => o.id === opponentId);
+            if (!opp || !opp.isAlive) return;
+            const sorted = calculateProbabilities();
+            if (sorted.length > 0 && sorted[0].id === opponentId) predictionCorrect++;
+            predictionTotal++;
+            gameHistory.push({ round: currentRound, opponent: opp.name, opponentId: opp.id, action: 'face' });
+            opp.totalFaced++;
+            opp.lastFacedRound = currentRound;
+            currentRound++;
+            updateUI();
+        }
+
+        function eliminateOpponent(opponentId) {
+            const opp = opponents.find(o => o.id === opponentId);
+            if (!opp || !opp.isAlive) return;
+            opp.isAlive = false;
+            gameHistory.push({ round: currentRound, opponent: opp.name, opponentId: opp.id, action: 'eliminate' });
+            updateUI();
+            closeEliminateModal(); // tutup modal setelah aksi
+        }
+
+        function openEliminateModal(opponentId) {
+            const opp = opponents.find(o => o.id === opponentId);
+            if (!opp) return;
+            pendingEliminateId = opponentId;
+            document.getElementById('eliminateTargetName').textContent = opp.name;
+            document.getElementById('eliminateModal').classList.remove('hidden');
+        }
+
+        function closeEliminateModal() {
+            document.getElementById('eliminateModal').classList.add('hidden');
+            pendingEliminateId = null;
+        }
+
+        // Tombol konfirm di modal
+        document.addEventListener('DOMContentLoaded', function() {
+            document.getElementById('confirmEliminateBtn').addEventListener('click', function() {
+                if (pendingEliminateId !== null) {
+                    eliminateOpponent(pendingEliminateId);
+                }
+            });
+        });
+
+        function advanceSpecialRound() {
+            const type = getRoundType(currentRound);
+            if (type === 'creep') {
+                gameHistory.push({ round: currentRound, opponent: 'CREEP', opponentId: null, action: 'creep' });
+                currentRound++;
+                updateUI();
+            } else if (type === 'fatebox') {
+                gameHistory.push({ round: currentRound, opponent: 'FATE BOX', opponentId: null, action: 'fatebox' });
+                currentRound++;
+                updateUI();
+            } else {
+                alert("Sekarang bukan Creep atau Fate Box.");
+            }
+        }
+
+        function undoLastRound() {
+            if (gameHistory.length === 0) return;
+            const last = gameHistory.pop();
+            if (last.action === 'face') {
+                const opp = opponents.find(o => o.id === last.opponentId);
+                if (opp) {
+                    opp.totalFaced--;
+                    const prevFace = [...gameHistory].reverse().find(h => h.opponentId === last.opponentId && h.action === 'face');
+                    opp.lastFacedRound = prevFace ? prevFace.round : (FIRST_APPEARANCE[last.opponentId] || 0);
+                }
+                currentRound--;
+                if (predictionTotal > 0) predictionTotal--;
+            } else if (last.action === 'creep' || last.action === 'fatebox') {
+                currentRound--;
+            } else if (last.action === 'eliminate') {
+                const opp = opponents.find(o => o.id === last.opponentId);
+                if (opp) opp.isAlive = true;
+            }
+            updateUI();
+        }
+
+        function resetAll() {
+            if (confirm('Reset semua data?')) {
+                document.getElementById('predictionPhase').classList.add('hidden');
+                document.getElementById('setupPhase').classList.remove('hidden');
+                init();
+            }
+        }
+
+        function exportData() {
+            const data = {
+                opponents: opponents.map(o => ({ id: o.id, name: o.name, isAlive: o.isAlive, totalFaced: o.totalFaced, lastFacedRound: o.lastFacedRound })),
+                gameHistory, currentRound,
+                timestamp: new Date().toISOString()
+            };
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `mcgg-prediction-${Date.now()}.json`;
+            a.click();
+        }
+
+        // ==================== UI ====================
+        function updateUI() {
+            document.getElementById('currentRound').textContent = currentRound;
+            const aliveCount = opponents.filter(o => o.isAlive).length;
+            document.getElementById('aliveCount').textContent = aliveCount;
+            document.getElementById('fateStatus').textContent = isFateBoxActive(currentRound) ? 'ON' : 'OFF';
+            const acc = predictionTotal > 0 ? Math.round((predictionCorrect / predictionTotal) * 100) : '--';
+            document.getElementById('accuracyDisplay').textContent = acc + '%';
+
+            const container = document.getElementById('opponentsList');
+            const titleEl = document.getElementById('listTitle');
+            const roundType = getRoundType(currentRound);
+
+            if (roundType === 'creep') {
+                titleEl.textContent = '🐉 Creep Round';
+                container.innerHTML = `
+                    <div class="bg-emerald-900/30 border-2 border-emerald-600 rounded-lg p-6 text-center">
+                        <p class="text-2xl font-bold text-emerald-400 mb-2">Creep Round</p>
+                        <p class="text-gray-300 mb-4">Tidak ada lawan pemain di ronde ini.</p>
+                        <button onclick="advanceSpecialRound()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 px-6 rounded-lg">
+                            Lanjut (Creep)
+                        </button>
+                    </div>
+                `;
+                return;
+            }
+
+            if (roundType === 'fatebox') {
+                titleEl.textContent = '✨ Fate Box';
+                container.innerHTML = `
+                    <div class="bg-amber-900/30 border-2 border-amber-600 rounded-lg p-6 text-center">
+                        <p class="text-2xl font-bold text-amber-400 mb-2">Fate Box</p>
+                        <p class="text-gray-300 mb-4">Draft item/hero – bukan ronde PvP.</p>
+                        <button onclick="advanceSpecialRound()" class="bg-amber-600 hover:bg-amber-700 text-white font-bold py-2 px-6 rounded-lg">
+                            Lanjut (Fate Box)
+                        </button>
+                    </div>
+                `;
+                return;
+            }
+
+            titleEl.textContent = 'Probabilitas Lawan Berikutnya';
+            const sorted = calculateProbabilities();
+            container.innerHTML = '';
+            if (sorted.length === 0) {
+                container.innerHTML = '<p class="text-gray-400">Semua pemain telah dieliminasi.</p>';
+                return;
+            }
+            sorted.forEach((opp, index) => {
+                const borderColor = opp.probability > 30 ? 'border-green-600 bg-green-900/20' :
+                                    opp.probability > 15 ? 'border-yellow-600 bg-yellow-900/20' :
+                                    'border-red-600 bg-red-900/20';
+                const textColor = opp.probability > 30 ? 'text-green-400' :
+                                  opp.probability > 15 ? 'text-yellow-400' : 'text-red-400';
+                const badge = opp.probability > 30 ? 'High' : opp.probability > 15 ? 'Medium' : 'Low';
+                const rank = index === 0 ? '#1 ' : index === 1 ? '#2 ' : index === 2 ? '#3 ' : '';
+                const roundsSince = opp.lastFacedRound === 0 ? 'Belum' : `${currentRound - opp.lastFacedRound} ronde lalu`;
+                container.innerHTML += `
+                <div class="border-2 ${borderColor} rounded-lg p-4 flex justify-between items-center">
+                    <div class="flex-1">
+                        <h4 class="text-lg font-bold">${rank}${opp.name}</h4>
+                        <p class="text-xs text-gray-400">${roundsSince} · Dihadapi ${opp.totalFaced}x</p>
+                        <span class="text-xs px-2 py-0.5 rounded bg-slate-700/50">${badge}</span>
+                    </div>
+                    <div class="text-right flex items-center gap-2">
+                        <div class="text-2xl font-bold ${textColor}">${opp.probability.toFixed(1)}%</div>
+                        <button onclick="faceOpponent(${opp.id})" class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-3 rounded-lg text-sm" title="⚔️ Hadapi lawan ini">
+                            ⚔️
+                        </button>
+                        <button onclick="openEliminateModal(${opp.id})" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-3 rounded-lg text-sm" title="💀 Eliminasi">
+                            💀
+                        </button>
+                    </div>
+                </div>`;
+            });
+        }
+
+        init();
+    </script>
+</body>
+</html>
